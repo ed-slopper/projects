@@ -5,7 +5,9 @@ let x;
 const decoder = new TextDecoder();
 
 export async function load() {
-  const bytes = await (await fetch(new URL('../core.wasm', import.meta.url))).arrayBuffer();
+  // The page's own link to it says which one goes with these scripts.
+  const from = globalThis.document?.querySelector('link[href*="core.wasm"]')?.href ?? new URL('../core.wasm', import.meta.url);
+  const bytes = await (await fetch(from)).arrayBuffer();
   x = (await WebAssembly.instantiate(bytes, {})).instance.exports;
 }
 

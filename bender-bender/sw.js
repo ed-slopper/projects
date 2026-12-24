@@ -29,11 +29,11 @@ const FILES = {
   'icon-180.png': 'f13f0381aba21dc1',
   'icon-512.png': 'e993d115547d60a4',
   'icon.svg': 'e7c4f5fe1c45e67c',
-  'index.html': '08be0f94a215c070',
+  'index.html': '05e55daf4bd2e422',
   'js/bender.js': 'bd549e23651b9aa6',
   'js/camera.js': '47927fda0663c473',
   'js/coach.js': 'df2faf36e46abeae',
-  'js/core.js': '6ed6cae9a3eea227',
+  'js/core.js': 'f060738dcd140bd6',
   'js/device.js': 'c35d972cda4abb97',
   'js/free.js': '709bcc529562b9b4',
   'js/jobs.js': '11d9ef0dc50341d6',
@@ -67,7 +67,8 @@ async function bring(cache, name) {
   if (await cache.match(key(name))) return;
   // What the browser fetched for the page a moment ago will do, if it is the right one.
   for (const how of ['default', 'reload']) {
-    const r = await fetch(base + name, { cache: how });
+    // Scripts are asked for the way the page does, by their fingerprint: nothing is fetched twice.
+    const r = await fetch(/\.(js|css|wasm)$/.test(name) ? key(name) : base + name, { cache: how });
     if (!r.ok) throw new Error(`${name}: ${r.status}`);
     const body = await r.arrayBuffer();
     if (!await right(body, FILES[name])) continue;
