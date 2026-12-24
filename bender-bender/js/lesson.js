@@ -35,7 +35,10 @@ export class Lesson {
   /** `job`: see jobs.js. `done` is called to leave: 'again', 'next' or 'leave'. */
   constructor(shop, tool, job, done) {
     Object.assign(this, { shop, tool, job, done, size: job.size, brand: job.brand });
-    this.guided = settings.skill === 'apprentice';
+    /** The foot stays on by itself and the angle shows. */
+    this.easy = settings.skill === 'apprentice';
+    /** There is a right place for everything, and it is shown. */
+    this.guided = this.easy && !job.free;
     this.bends = [];
     this.flats = [];
     this.marks = [];
@@ -382,17 +385,18 @@ export class Lesson {
     v = Math.max(0.5, Math.min(this.job.length - 0.5, v));
     const { from, length } = this.job;
     if (this.phase === 'mark') {
-      if (loose) v = this.caughtAt(v, this.goal);
+      if (loose && !this.job.free) v = this.caughtAt(v, this.goal);
       this.focus = v;
       this.lay();
       placeOn(this.pencil, this.shape, v);
       const read = (at) => (from === 'B' ? length - at : at), on = Math.abs(v - this.goal) <= 1 / 32;
       this.tape.show(read(v), this.guided ? read(this.goal) : null);
       const many = this.job.lines.filter((l) => l.kind === 'mark').length, n = many > 1 ? ` ${this.marks.length + 1} of ${many}` : '';
-      this.say(on && this.guided ? `${core.inches(read(v))}: mark it.` : `Mark${n}: slide the tape to ${core.inches(read(this.goal))}.`);
+      if (this.job.free) this.say(`${core.inches(v)} from the end. Slide the tape where you like.`);
+      else this.say(on && this.guided ? `${core.inches(read(v))}: mark it.` : `Mark${n}: slide the tape to ${core.inches(read(this.goal))}.`);
       el('#markit').disabled = this.guided && Math.abs(v - this.goal) > 0.13;
     } else if (this.phase === 'set') {
-      if (loose && this.guided) v = this.caughtAt(v, this.onMark);
+      if (loose && (this.guided || this.job.free)) v = this.caughtAt(v, this.onMark);
       this.focus = this.seat.at = v;
       this.placeBender();
     }
@@ -400,7 +404,7 @@ export class Lesson {
 
   /** The pull of the right place, with a tick when it is reached. */
   caughtAt(v, goal) {
-    const near = this.guided && Math.abs(v - goal) < PULLS_IN;
+    const near = (this.guided || this.job.free) && Math.abs(v - goal) < PULLS_IN;
     if (near && !this.caught) { sound.tick(); motion.buzz(12); }
     this.caught = near;
     return near ? goal : v;
@@ -474,6 +478,7 @@ export class Lesson {
     this.flag.position.set(0, (y + 0.03) * IN, (this.seat.hook === 'A' ? 1 : -1) * (this.onMark - this.focus) * IN);
     const off = this.seat.at - this.onMark, on = Math.abs(off) <= 1 / 32;
     if (this.guided) this.say(on ? `The ${this.seat.mark} is on your mark. Step on it.` : `Slide the bender: orange ${this.seat.mark} to your red mark.`);
+    else if (this.job.free) this.say(on ? `The ${this.seat.mark} is on your mark. Step on it.` : `The ${this.seat.mark} is ${core.inches(Math.abs(off))} off your mark.`);
     else this.say(`Bender on the red mark, hook toward the ${this.want.hook === this.job.from ? 'end you measured from' : 'other end'}.`);
     el('#stepon').disabled = this.guided && Math.abs(off) > 0.13;
   }
@@ -550,9 +555,9 @@ export class Lesson {
     core.bendStart(this.size, this.brand);
     s.angle = s.furthest = 0;
     s.bend = null;
-    const foot = !this.guided;
+    const foot = !this.easy;
     this.controls(`
-      <div class="gauge">${this.guided ? protractor(this.line.angle, this.line.pullTo) : ''}<b id="angle">0°</b><span id="goal">${this.guided ? `let go at <strong>${this.line.pullTo.toFixed(0)}°</strong>` : 'by the marks on the shoe'}</span></div>
+      <div class="gauge">${this.guided ? protractor(this.line.angle, this.line.pullTo) : ''}<b id="angle">0°</b><span id="goal">${this.guided ? `let go at <strong>${this.line.pullTo.toFixed(0)}°</strong>` : this.easy ? 'let go where you like' : 'by the marks on the shoe'}</span></div>
       <div class="row">${foot ? `<button id="foot"${phone ? '>Hold: foot on it' : ' aria-pressed="false">Foot on it (F)'}</button>` : ''}<button id="open" hidden>Hold: ease it open</button><button class="go" id="benddone" data-do="bendDone" ${this.guided ? 'hidden' : ''}>Done</button></div>`);
     this.foot = !foot;
     if (phone) this.hold('#foot', (on) => this.footOn(on));
@@ -664,7 +669,7 @@ export class Lesson {
 
   showBend() {
     const s = this.set, sits = !s.loaded, over = s.angle - this.line.angle, good = sits && Math.abs(over) <= 1;
-    el('#angle').textContent = this.guided || sits ? `${s.angle.toFixed(sits ? 1 : 0)}°` : '';
+    el('#angle').textContent = this.easy || sits ? `${s.angle.toFixed(sits ? 1 : 0)}°` : '';
     el('#angle').className = this.guided && good ? 'ok' : '';
     const open = this.panel.querySelector('#open');
     open.hidden = !(over > 1 && sits);
@@ -822,7 +827,7 @@ export class Lesson {
       return true;
     }
     const side = { ArrowLeft: -1, ArrowRight: 1 }[name], pull = name === ' ' || name === 'ArrowDown';
-    const means = { mark: side, set: side, roll: side, bend: pull || name === 'ArrowUp' || (/^f$/i.test(name) && !this.guided) }[this.phase];
+    const means = { mark: side, set: side, roll: side, bend: pull || name === 'ArrowUp' || (/^f$/i.test(name) && !this.easy) }[this.phase];
     if (!means) return false;
     // A key held down says so over and over; and a hand on the mouse comes first.
     if (again || this.pressed || this.held) return true;
@@ -1248,7 +1253,7 @@ function protractor(angle, pullTo) {
 }
 
 /** Where to hold a pipe so its longest straight lies on the floor and its bends are in front of you. */
-function restingPlace(bends, length) {
+export function restingPlace(bends, length) {
   if (!bends.length) return 24;
   const end = (b) => b.start + b.radius * b.angle * RAD;
   const sorted = [...bends].sort((a, b) => a.start - b.start);

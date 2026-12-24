@@ -33,13 +33,14 @@ header h2 { margin: 0; }
 #home > * { width: 100%; max-width: 560px; margin-left: auto; margin-right: auto; }
 #home #gear { position: absolute; right: calc(12px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); width: 48px; min-height: 48px; padding: 0; background: #14161a99; border: 0; max-width: none; }
 #gear svg { width: 26px; fill: currentColor; }
-#hero { margin-top: auto; padding-top: 44vh; }
+#hero { margin-top: auto; padding-top: 34vh; }
 #hero p { font-size: 18px; margin: 0; }
 #play { flex-direction: column; min-height: 76px; border-radius: 18px; }
 #play b { font-size: 23px; line-height: 1.15; }
 #play span { font-weight: 550; font-size: 15px; }
 #ways { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 #ways button { flex-direction: column; align-items: flex-start; text-align: left; padding: 11px 14px; }
+#free { grid-column: 1 / -1; }
 #ways b { font-size: 16px; line-height: 1.2; }
 #ways span { font-weight: 400; font-size: 13px; color: var(--soft); }
 

@@ -20,7 +20,7 @@ function size() {
 
 /** How deep each screen is, so the phone's own Back goes up one screen and not off the page. */
 const DEPTH = { home: 0, levels: 1, mypipe: 1, photoscreen: 1, gauge: 1, shop: 2, camera: 2 };
-const above = (screen) => (DEPTH[screen] < 2 ? 'home' : job?.id === 'photo' ? 'photoscreen' : screen === 'camera' ? 'mypipe' : 'levels');
+const above = (screen) => (DEPTH[screen] < 2 ? 'home' : job?.id === 'free' && screen === 'shop' ? 'home' : job?.id === 'photo' ? 'photoscreen' : screen === 'camera' ? 'mypipe' : 'levels');
 /** Going back through the history takes the browser a moment; nothing may be added until it is there. */
 let going = false;
 function remember() {
@@ -147,6 +147,26 @@ function showInputs(i, where) {
   box.showModal();
 }
 
+/** Free bend: which pipe, and how long. */
+function showFree() {
+  const box = el('#inputs'), was = { size: settings.size, length: 120, ...settings.free };
+  box.innerHTML = `<form method="dialog"><h3 tabindex="-1" autofocus>Free bend</h3>
+    <label>Pipe<select id="freesize">${options(lists.sizes.map((s, i) => [i, `${s} EMT`]))}</select></label>
+    <label>Length, inches<input id="freelength" type="number" inputmode="decimal" step="any" min="24" max="120" value="${was.length}"></label>
+    <p class="hint">A full stick is 120". Bend it any way you like, as often as you like.</p>
+    <div class="row"><button type="button" id="nofree">Back</button><button class="go">Start bending</button></div></form>`;
+  el('#freesize').value = String(was.size);
+  el('#nofree').onclick = () => box.close();
+  box.querySelector('form').onsubmit = (e) => {
+    e.preventDefault();
+    settings.free = { size: Number(el('#freesize').value), length: Number(el('#freelength').value) };
+    save();
+    box.close();
+    startJob(stage.freeJob(settings.free.size, settings.brand, settings.free.length), 'shop');
+  };
+  box.showModal();
+}
+
 function startLevel(level) {
   const made = levelJob(level, settings.brand);
   if (made) startJob(made, 'shop');
@@ -204,8 +224,9 @@ async function startJob(next, where) {
     running.open(camera);
   } else {
     await go('shop');
-    running = new stage.Lesson(shop, tool, job, (what) => {
-      if (what === 'again') startJob(job, 'shop');
+    running = new (job.free ? stage.FreeBend : stage.Lesson)(shop, tool, job, (what) => {
+      if (what === 'again' && job.free) showFree();
+      else if (what === 'again') startJob(job, 'shop');
       else if (what === 'next') { const i = all.findIndex((l) => l.id === job.id); startLevel(all[(i + 1) % all.length]); } else go(above('shop'));
     });
     window.lesson = running;
@@ -267,6 +288,7 @@ document.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click'
   sound.wake();
   go(b.dataset.go === 'back' ? above(document.body.dataset.screen) : b.dataset.go);
 }));
+el('#free').onclick = showFree;
 el('#gear').onclick = showSettings;
 el('#play').onclick = () => startLevel(nextLevel());
 el('#whybutton').onclick = () => {
