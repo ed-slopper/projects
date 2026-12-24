@@ -1,5 +1,6 @@
 // The first bend: how to hold the phone and pull, one short line at a time. Each line goes when you have done it.
 import * as motion from './motion.js';
+import { phone } from './device.js';
 import { el, save, settings } from './ui.js';
 
 const TILT = [
@@ -10,10 +11,10 @@ const TILT = [
   { show: 'back', text: 'Lean back, hold again and pull more.', done: (l, c) => l.set.furthest > c.start + 8 },
 ];
 const DRAG = [
-  { show: 'press', text: 'Press on the pipe and keep holding.', done: (l) => l.held },
-  { show: 'drag', text: 'Drag down to pull.', done: (l) => l.set.furthest > 12, needs: 0 },
+  { show: 'press', text: phone ? 'Press on the pipe and keep holding.' : 'Hold the mouse button on the pipe, or hold the down arrow key.', done: (l) => l.held },
+  { show: 'drag', text: phone ? 'Drag down to pull.' : 'Drag down to pull, or keep the key down.', done: (l) => l.set.furthest > 12, needs: 0 },
   { show: 'press', text: 'Let go: the steel springs back a little.', done: (l) => !l.held && !l.set.loaded },
-  { show: 'drag', text: 'Hold and drag down again.', done: (l, c) => l.set.furthest > c.start + 8 },
+  { show: 'drag', text: phone ? 'Hold and drag down again.' : 'Hold and pull again.', done: (l, c) => l.set.furthest > c.start + 8 },
 ];
 
 export class Coach {

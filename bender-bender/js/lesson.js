@@ -9,6 +9,7 @@ import * as motion from './motion.js';
 import * as sound from './sound.js';
 import { IN, benderModel, connectorGeometry, dispose, label, markRing, model, pipeEnds, pipeGeometry, placeOn, printGeometry, printInk, strapGeometry, v3 } from './models.js';
 import { Coach } from './coach.js';
+import { phone } from './device.js';
 import { tidy } from './jobs.js';
 import { grade, judge } from './judge.js';
 import { Tape } from './tape.js';
@@ -23,6 +24,8 @@ const THUMB = 36;
 const PULLS_IN = 0.2;
 /** With help on, the handle rests this long past the place to let go before it goes on, degrees. */
 const REST = 7;
+/** Holding a key: how fast it pulls and turns, degrees a second. */
+const KEY_PULL = 26, KEY_TURN = 50;
 const NAMES = { arrow: 'Arrow', star: 'Star', notch: 'Notch' };
 /** Where the pipe is worked, metres in the room: the middle of the floor. */
 const BENCH = new THREE.Vector3(-0.1, 0, -0.3);
@@ -510,6 +513,9 @@ export class Lesson {
   /** Whether the phone itself moves things. */
   tilts() { return settings.motion && motion.live(); }
 
+  /** How to pull, in the words of what is in your hand. */
+  pulling() { return this.tilts() ? 'tip the phone toward you' : phone ? 'drag down' : 'drag down, or hold the down arrow key'; }
+
   turnPipe(line) {
     this.phase = 'roll';
     this.view = 'roll';
@@ -529,7 +535,7 @@ export class Lesson {
     el('#rolled').textContent = this.guided ? `${Math.abs(off).toFixed(0)}°` : `${Math.abs(by).toFixed(0)}°`;
     el('#rolled').className = this.guided && right ? 'ok' : '';
     el('#rollgoal').textContent = this.guided ? (right ? 'true ✓' : 'to go') : 'turned';
-    this.say(this.guided && right ? 'It lies true. Go on.' : this.tilts() ? 'Hold the pipe and turn the phone like a wheel.' : 'Hold the pipe and drag sideways to turn it.');
+    this.say(this.guided && right ? 'It lies true. Go on.' : this.tilts() ? 'Hold the pipe and turn the phone like a wheel.' : phone ? 'Hold the pipe and drag sideways to turn it.' : 'Drag the pipe sideways to turn it, or hold an arrow key.');
     el('#straight').disabled = this.guided && Math.abs(off) > 3;
   }
 
@@ -547,14 +553,24 @@ export class Lesson {
     const foot = !this.guided;
     this.controls(`
       <div class="gauge">${this.guided ? protractor(this.line.angle, this.line.pullTo) : ''}<b id="angle">0°</b><span id="goal">${this.guided ? `let go at <strong>${this.line.pullTo.toFixed(0)}°</strong>` : 'by the marks on the shoe'}</span></div>
-      <div class="row">${foot ? '<button id="foot">Hold: foot on it</button>' : ''}<button id="open" hidden>Hold: ease it open</button><button class="go" id="benddone" data-do="bendDone" ${this.guided ? 'hidden' : ''}>Done</button></div>`);
+      <div class="row">${foot ? `<button id="foot"${phone ? '>Hold: foot on it' : ' aria-pressed="false">Foot on it (F)'}</button>` : ''}<button id="open" hidden>Hold: ease it open</button><button class="go" id="benddone" data-do="bendDone" ${this.guided ? 'hidden' : ''}>Done</button></div>`);
     this.foot = !foot;
-    this.hold('#foot', (on) => { this.foot = on; this.bender.userData.boot.visible = on && !s.air; this.shop.shadow.stale = true; });
+    if (phone) this.hold('#foot', (on) => this.footOn(on));
+    // One mouse cannot hold two things: here a click puts the foot on and it stays.
+    else this.panel.querySelector('#foot')?.addEventListener('click', () => this.footOn(!this.foot));
     this.hold('#open', (on) => { this.opening = on; });
     this.bender.userData.boot.visible = this.foot && !s.air;
     this.handle = 0;
     this.showBend();
     if (!settings.taught) this.teach();
+  }
+
+  footOn(on) {
+    this.foot = on;
+    this.bender.userData.boot.visible = on && !this.set.air;
+    this.shop.shadow.stale = true;
+    const b = this.panel.querySelector('#foot');
+    if (!phone && b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? 'Foot is on (F)' : 'Foot on it (F)'; }
   }
 
   /** How to hold and pull, step by step. */
@@ -662,8 +678,7 @@ export class Lesson {
       done.classList.toggle('go', good);
     }
     this.needle();
-    const how = this.tilts() ? 'tip the phone toward you' : 'drag down';
-    let text = `Hold the pipe and ${how}.`, tone = '';
+    let text = `Hold the pipe and ${this.pulling()}.`, tone = '';
     if (s.loaded) {
       const lb = Math.round(this.feel?.moment ? this.feel.moment / this.tool.handle : 0);
       text = this.guided ? `Pull to ${this.line.pullTo.toFixed(0)}°, then let go.` : `${lb} lb on the handle.`;
@@ -701,6 +716,14 @@ export class Lesson {
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (this.touches.size === 2) { this.pinch = this.spread(); this.release(); return; }
     this.main = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    this.pressed = null;
+    // The right button looks round, whatever is being done.
+    this.looking = e.button === 2;
+    if (!this.looking) this.grasp(e.clientX, e.clientY);
+  }
+
+  /** Takes hold of the pipe, with the sign for it over a place on the page. */
+  grasp(x, y) {
     if (this.phase === 'bend' || this.phase === 'roll') {
       motion.grab();
       this.held = { handle: this.handle ?? 0, roll: this.roll, slid: 0 };
@@ -709,8 +732,8 @@ export class Lesson {
       grip.className = '';
       grip.textContent = 'Holding';
       // Over the finger, where the finger does not cover it.
-      grip.style.left = `${Math.max(70, Math.min(window.innerWidth - 70, e.clientX))}px`;
-      grip.style.top = `${Math.max(150, e.clientY)}px`;
+      grip.style.left = `${Math.max(70, Math.min(window.innerWidth - 70, x))}px`;
+      grip.style.top = `${Math.max(150, y)}px`;
       if (this.phase === 'bend' && !this.set.air) { this.bender.userData.hand.visible = true; this.shop.shadow.stale = true; }
       motion.buzz(10);
     }
@@ -745,7 +768,7 @@ export class Lesson {
       }
       if (bend) this.held.handle += by * 0.28;
       else this.held.roll += (this.set.hook === 'A' ? 1 : -1) * by * 0.7 * (this.set.air ? -1 : 1);
-    } else if (this.phase === 'set' || this.phase === 'mark') {
+    } else if (!this.looking && (this.phase === 'set' || this.phase === 'mark')) {
       // The thing under the finger goes with it: the bender toward you, or the pipe away from you. A quick flick
       // covers more.
       const a = this.shop.camera.getWorldDirection(new THREE.Vector3()), across = Math.abs(a.z) < 0.75;
@@ -768,6 +791,68 @@ export class Lesson {
     this.orbit.pitch = Math.max(-0.7, Math.min(0.9, this.orbit.pitch));
   }
 
+  /** The wheel: a sixteenth at a time, or nearer and farther. */
+  wheel(e) {
+    if (this.held || !e.deltaY) return;
+    if (this.phase === 'mark' || this.phase === 'set') this.slideKey(Math.sign(e.deltaY), 1 / 16);
+    else this.orbit.zoom = Math.max(0.45, Math.min(2.2, this.orbit.zoom * (e.deltaY > 0 ? 1.1 : 0.9)));
+  }
+
+  /** Slides the tape or the bender: `way` 1 is right. */
+  slideKey(way, by) {
+    if (this.phase === 'mark') { this.slideTo(this.focus + (this.job.from === 'B' ? -way : way) * by, true); return; }
+    // The way it goes on the screen, whichever side you look from.
+    const a = this.shop.camera.getWorldDirection(new THREE.Vector3());
+    this.slideTo(this.seat.at + (this.seat.hook === 'A' ? 1 : -1) * way * (Math.sign(a.x) || -1) * by, true);
+  }
+
+  /** A key went down or came up. True if it means something here. */
+  key(name, down, again) {
+    if (!down) {
+      if (this.pressed?.name !== name) return false;
+      this.pressed = null;
+      this.opening = false;
+      this.release();
+      return true;
+    }
+    if (name === 'Enter') {
+      const go = [...this.panel.querySelectorAll('button.go')].find((b) => !b.hidden && !b.disabled);
+      if (!go) return false;
+      if (!again) go.click();
+      return true;
+    }
+    const side = { ArrowLeft: -1, ArrowRight: 1 }[name], pull = name === ' ' || name === 'ArrowDown';
+    const means = { mark: side, set: side, roll: side, bend: pull || name === 'ArrowUp' || (/^f$/i.test(name) && !this.guided) }[this.phase];
+    if (!means) return false;
+    // A key held down says so over and over; and a hand on the mouse comes first.
+    if (again || this.pressed || this.held) return true;
+    if (/^f$/i.test(name)) { this.footOn(!this.foot); return true; }
+    this.pressed = { name, side, t: 0 };
+    if (this.phase === 'mark' || this.phase === 'set') this.slideKey(side, 1 / 16);
+    else if (this.phase === 'roll' || pull) this.grasp(window.innerWidth * 0.4, window.innerHeight * 0.55);
+    else this.opening = !this.panel.querySelector('#open').hidden;
+    return true;
+  }
+
+  /** What a held key does each frame. */
+  keep(dt) {
+    const k = this.pressed;
+    k.t += dt;
+    if (this.phase === 'mark' || this.phase === 'set') {
+      // A tap is a sixteenth; held, it runs faster and faster, and stops at its place.
+      if (k.t > 0.3 && !this.caught) this.slideKey(k.side, Math.min(24, 3 + (k.t - 0.3) * 9) * dt);
+    } else if (this.held && this.phase === 'bend') {
+      this.held.handle += KEY_PULL * dt;
+      // With help on it waits where it is time to let go.
+      if (this.guided) this.held.handle = Math.min(this.held.handle, this.line.pullTo + 0.4 + REST * 0.8);
+    } else if (this.held && this.phase === 'roll') {
+      this.held.roll += (this.set.hook === 'A' ? 1 : -1) * k.side * KEY_TURN * dt * (this.set.air ? -1 : 1);
+    }
+  }
+
+  /** True while something moves by itself or in your hand. */
+  busy() { return !!(this.held || this.flight || this.pressed || this.opening || this.touches.size); }
+
   up(e) {
     this.touches.delete(e.pointerId);
     if (this.main?.id === e.pointerId) this.release();
@@ -775,6 +860,8 @@ export class Lesson {
 
   /** The page lost the fingers: a call, another app, a dialog. */
   letAllGo() {
+    this.pressed = null;
+    this.opening = false;
     this.release();
     this.touches.clear();
     for (const q of ['#foot', '#open']) this.panel.querySelector(q)?.letGo?.();
@@ -800,6 +887,7 @@ export class Lesson {
   // ---- Every frame
 
   frame(dt) {
+    if (this.pressed) this.keep(dt);
     if (this.phase === 'bend') this.coach?.watch();
     if (this.held && this.phase === 'bend') this.work(dt);
     else if (this.held && this.phase === 'roll') {

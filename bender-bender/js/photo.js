@@ -3,6 +3,7 @@
 //
 // Works for a run on one flat surface. The rectangle has to be on that same surface.
 import * as core from './core.js';
+import { phone } from './device.js';
 import { tidy } from './jobs.js';
 import { homography, inOrder, lieOnPlane, squareUp, through } from './plane.js';
 import { FOUND, TAPPED, doubt, giveOrTake, snap } from './sight.js';
@@ -29,12 +30,12 @@ export class PhotoPlanner {
 
   show() {
     const p = this.panel;
-    const file = `<div class="row"><label class="go button">Take a picture<input id="shot" type="file" accept="image/*" capture="environment" hidden></label>
-      <label class="button">From my photos<input id="pick" type="file" accept="image/*" hidden></label></div>`;
+    const file = `<div class="row">${phone ? '<label class="go button">Take a picture<input id="shot" type="file" accept="image/*" capture="environment" hidden></label>' : ''}
+      <label class="button${phone ? '' : ' go'}">${phone ? 'From my photos' : 'Choose a picture'}<input id="pick" type="file" accept="image/*" hidden></label></div>`;
     const sizes = KNOWN.map(([n], i) => `<option value="${i}">${n}</option>`).join('');
     p.innerHTML = {
       picture: `<p class="lead">Tape a sheet of paper flat on the wall by the run. Stand back and square to the wall, and get all of the run in.</p>
-        ${file}<p class="hint">The paper gives the size. A box, a block or a tile will do too. The picture stays on your phone.</p>`,
+        ${file}<p class="hint">The paper gives the size. A box, a block or a tile will do too. The picture stays on this ${phone ? 'phone' : 'computer'}.</p>`,
       corners: `<p class="lead">Tap the four corners of the paper.</p>
         <label>What you are tapping<select id="known">${sizes}</select></label>
         <div class="row own" hidden><input id="ownw" type="number" inputmode="decimal" placeholder='width "' aria-label="Width, inches"><input id="ownh" type="number" inputmode="decimal" placeholder='height "' aria-label="Height, inches"></div>

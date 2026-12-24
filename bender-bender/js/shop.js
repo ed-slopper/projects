@@ -1,6 +1,7 @@
 // The shop: the desktop game's own test room, with its baked light, cut down for a phone (web/tools/pack.py).
 // Room places are inches from the middle of the floor: +x east, +y up, +z south. The world is metres.
 import * as THREE from '../vendor/three.js';
+import { phone } from './device.js';
 
 export const IN = 0.0254;
 
@@ -9,10 +10,40 @@ export const IN = 0.0254;
  * the picture is, and how much is mirrored.
  */
 export const LEVELS = {
+  bare: { sides: 10, every: 2, ratio: 0.75, smooth: false, shine: false, shadow: 128, fine: false, dots: 256, rest: 200 },
   low: { sides: 12, every: 2, ratio: 1, smooth: true, shine: false, shadow: 256, fine: false, dots: 512 },
   medium: { sides: 18, every: 1, ratio: 1.5, smooth: true, shine: false, shadow: 384, fine: true, dots: 1024 },
   high: { sides: 28, every: 1, ratio: 2, smooth: true, shine: true, shadow: 512, fine: true, dots: 1024 },
 };
+
+const ORDER = ['bare', 'low', 'medium', 'high'];
+/** Slower than this from one picture to the next, milliseconds, is too slow. Phones saving battery draw one every 33. */
+const SLOW = 40;
+/** As coarse as the picture gets, dots to a pixel of the page. The words are not part of it and stay sharp. */
+const COARSEST = 0.4;
+
+/**
+ * What to start with where nobody has chosen: by the name of the graphics chip, and where it has none to tell, by
+ * memory and cores. It is only a guess: `pace` puts it right once the real speed is known.
+ */
+function guess() {
+  let chip = '';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2'), more = gl.getExtension('WEBGL_debug_renderer_info');
+    chip = String(gl.getParameter(more ? more.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch { /* it does not say */ }
+  // No graphics chip at all: the processor draws.
+  if (/SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(chip)) return 'bare';
+  const memory = navigator.deviceMemory ?? 4, cores = navigator.hardwareConcurrency ?? 4;
+  if (phone) {
+    // iPhones never tell: they say 4 cores, whatever they have.
+    if (/iPhone|iPad|Mac/.test(navigator.userAgent)) return cores < 4 ? 'low' : 'high';
+    return memory <= 3 || cores <= 4 ? 'low' : memory >= 8 ? 'high' : 'medium';
+  }
+  if (/GMA|HD Graphics|Mali|Adreno|PowerVR|VideoCore/i.test(chip) || memory <= 4 || cores <= 2) return 'low';
+  return /NVIDIA|GeForce|Radeon (RX|Pro)|Apple M|Arc/i.test(chip) ? 'high' : 'medium';
+}
 
 /** Each surface's own colour (its picture is saved lighter), and how many inches its picture covers. */
 const LOOKS = {
@@ -175,11 +206,25 @@ class Shadow {
 }
 
 export class Shop {
-  constructor(canvas, level) {
-    this.level = LEVELS[level] ?? LEVELS.medium;
+  /**
+   * `level`: one of LEVELS, or 'auto' to find what this machine can do. `found` is what an earlier visit found, and
+   * `tell` is called with it when it changes.
+   */
+  constructor(canvas, level, found, tell) {
+    this.auto = !LEVELS[level];
+    this.name = this.auto ? (LEVELS[found?.level] ? found.level : guess()) : level;
+    this.level = LEVELS[this.name];
+    this.tell = tell;
+    // A little better than last time: the machine may only have been busy.
+    this.scale = this.auto && LEVELS[found?.level] ? Math.min(1, (found.scale || 1) * 1.25) : 1;
+    this.gaps = [];
+    this.wasAt = new THREE.Matrix4();
+    this.wasLens = new THREE.Matrix4();
+    this.drawn = -1e9;
+    this.stale = true;
     const q = this.level;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: q.smooth, alpha: true, powerPreference: q.shine ? 'high-performance' : 'default' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q.ratio));
+    this.sharpness();
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
@@ -214,7 +259,7 @@ export class Shop {
     /** What casts them. */
     this.casts = [];
     this.pictures = [];
-    canvas.addEventListener('webglcontextrestored', () => { this.mirror(); this.shadow.stale = true; });
+    canvas.addEventListener('webglcontextrestored', () => { this.mirror(); this.shadow.stale = this.stale = true; });
     this.ready = this.load();
   }
 
@@ -299,6 +344,7 @@ export class Shop {
     this.width = w;
     this.height = h;
     this.shift = null;
+    this.stale = true;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     // Tall screens would otherwise see a thin slice.
@@ -306,8 +352,59 @@ export class Shop {
     this.camera.updateProjectionMatrix();
   }
 
+  /** Dots to a pixel of the page. */
+  sharpness() {
+    const full = Math.min(window.devicePixelRatio || 1, this.level.ratio);
+    this.ratio = Math.max(Math.min(COARSEST, full), full * this.scale);
+    this.renderer.setPixelRatio(this.ratio);
+  }
+
+  /**
+   * Draws the picture, if it would come out different: a page that only waits for you should not run the fan. `busy`:
+   * things move that this cannot see. What it misses (a surface that has just come in) is up within half a second.
+   */
+  show(busy) {
+    const c = this.camera, now = performance.now();
+    c.updateMatrixWorld();
+    const same = (a, b) => a.elements.every((v, i) => Math.abs(v - b.elements[i]) < 2e-5);
+    if (!busy && !this.stale && !this.shadow.stale && now - this.drawn < 450 && same(c.matrixWorld, this.wasAt) && same(c.projectionMatrix, this.wasLens)) { this.last = null; return; }
+    this.wasAt.copy(c.matrixWorld);
+    this.wasLens.copy(c.projectionMatrix);
+    this.stale = false;
+    this.drawn = now;
+    this.render();
+    if (this.auto && this.last) this.pace(now - this.last);
+    this.last = now;
+  }
+
+  /** `gap`: milliseconds between two pictures drawn one after the other. Too slow for a while: draw fewer dots. */
+  pace(gap) {
+    // Longer than any drawing takes: the page was out of sight.
+    if (gap > 1500) return;
+    this.gaps.push(gap);
+    if (this.gaps.length < 10) return;
+    const usual = this.gaps.sort((a, b) => a - b)[5];
+    this.gaps = [];
+    // The first few also bring the surfaces in.
+    if (!this.warm) { this.warm = true; return; }
+    if (usual < SLOW) return;
+    if (this.ratio > COARSEST + 0.01) {
+      this.scale *= usual > SLOW * 2 ? 0.6 : 0.8;
+      this.sharpness();
+      this.resize(this.width, this.height);
+      this.tell?.({ level: this.name, scale: this.scale });
+    } else {
+      // As few dots as it goes: a plainer shop next time, and the shadow need not keep up now.
+      this.rest = 300;
+      this.tell?.({ level: ORDER[Math.max(0, ORDER.indexOf(this.name) - 1)], scale: this.name === 'bare' ? this.scale : 0.8 });
+    }
+  }
+
   render() {
-    if (this.shadow.group.visible) {
+    const now = performance.now(), rest = this.rest ?? this.level.rest ?? 0;
+    // On the weakest the shadow comes a moment behind.
+    if (this.shadow.group.visible && now - (this.shaded ?? -1e9) >= rest) {
+      if (this.shadow.stale) this.shaded = now;
       if (this.other.group.visible) { this.other.stale ||= this.shadow.stale; this.other.draw(this.casts); }
       this.shadow.draw(this.casts);
     }

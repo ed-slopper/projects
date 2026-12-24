@@ -1,6 +1,6 @@
 :root { --ground: #14161a; --raised: #22262d; --line: #3a404a; --ink: #f4f5f2; --soft: #b0b7c1; --yellow: #ffc91f; --green: #35d07f; --red: #ff7a70; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-[hidden] { display: none !important; }
+[hidden], [data-on="computer"] [data-for="phone"], html:not([data-on="computer"]) [data-for="computer"] { display: none !important; }
 html, body { margin: 0; height: 100%; background: var(--ground); color: var(--ink); font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: pan-y; }
 #view, #video { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
@@ -181,4 +181,23 @@ th { color: var(--soft); font-weight: 500; font-size: 13px; }
   .big { padding: 4px 0; }
   .big b { font-size: 60px; }
   .wants button { flex: 1 1 14%; }
+}
+/* A wide screen with room to spare, a computer or a tablet on its side: the words beside the work, not over it. */
+@media (orientation: landscape) and (min-height: 521px) {
+  .over > header, #why { margin-left: 0; max-width: min(560px, calc(100vw - 420px)); }
+  #work, .panel { position: absolute; right: 16px; bottom: 16px; width: 380px; max-height: calc(100% - 32px); overflow-y: auto; }
+  #coach { left: auto; right: 16px; top: auto; bottom: 190px; transform: none; width: 380px; }
+  .report { max-height: 40vh; }
+  #home { background: linear-gradient(90deg, #14161a 42%, #14161a00 75%), url(assets/hero.webp) right 40% / 62vw auto no-repeat; justify-content: center; padding-left: max(5vw, 16px); }
+  #home > * { margin-left: 0; max-width: min(480px, 46vw); }
+  #hero { margin-top: 0; padding-top: 0; }
+  #hero p { margin-bottom: 10px; }
+}
+/* The drawing of a phone in a hand. */
+[data-on="computer"] #coach .hand { display: none; }
+@media (hover: hover) {
+  button:not(:disabled, .go):hover { border-color: #6b7482; }
+  .go:not(:disabled):hover { background: #ffd54d; }
+  #view { cursor: grab; }
+  #view:active { cursor: grabbing; }
 }

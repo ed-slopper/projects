@@ -4,15 +4,8 @@ export const el = (q) => document.querySelector(q);
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private browsing */ } };
 
-/** Weak phones start on low: little memory or few cores. iPhones never tell: they say 4 cores, whatever they have. */
-function guess() {
-  if (/iPhone|iPad|Mac/.test(navigator.userAgent)) return (navigator.hardwareConcurrency ?? 4) < 4 ? 'low' : 'high';
-  const memory = navigator.deviceMemory ?? 4, cores = navigator.hardwareConcurrency ?? 4;
-  return memory <= 3 || cores <= 4 ? 'low' : memory >= 8 ? 'high' : 'medium';
-}
-
 export const settings = {
-  size: 0, brand: 0, skill: 'apprentice', motion: true, gain: 1.3, quality: guess(), ...read('bender.settings', {}),
+  size: 0, brand: 0, skill: 'apprentice', motion: true, gain: 1.3, quality: 'auto', ...read('bender.settings', {}),
 };
 export const save = () => write('bender.settings', settings);
 

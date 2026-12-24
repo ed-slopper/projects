@@ -6,6 +6,7 @@
 // comes up toward you. Near upright (beta 90) alpha and gamma run wild against each other; only the three put
 // together mean anything, so nothing here ever looks at one of them alone. web/test/motion.mjs checks all this.
 import { Euler, Quaternion, Vector3 } from '../vendor/three.js';
+import { phone } from './device.js';
 
 const RAD = Math.PI / 180;
 /** How the phone itself is held, whichever way up its picture is. */
@@ -19,8 +20,9 @@ const euler = new Euler();
 let seen = 0, last = 0, zeroSide = 0, listening = false, refused = false;
 
 /** True where the phone will put a question to the person first (iPhones). */
-export const asks = () => typeof globalThis.DeviceOrientationEvent?.requestPermission === 'function' && /iPhone|iPad|Macintosh/.test(navigator.userAgent);
-export const possible = () => 'DeviceOrientationEvent' in window && window.isSecureContext;
+export const asks = () => phone && typeof globalThis.DeviceOrientationEvent?.requestPermission === 'function' && /iPhone|iPad|Macintosh/.test(navigator.userAgent);
+/** Only a phone is a handle: some laptops have the sensors too, and nobody tips a laptop. */
+export const possible = () => phone && 'DeviceOrientationEvent' in window && window.isSecureContext;
 /** True once the phone has really sent readings (a laptop has the event but never sends one). */
 export const live = () => seen > 3;
 /** True if the person (or the browser for them) said no to the sensors. */

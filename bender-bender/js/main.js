@@ -3,9 +3,12 @@
 import * as core from './core.js';
 import * as sound from './sound.js';
 import { bookJob, levelJob, levels, runJob } from './jobs.js';
+import { phone } from './device.js';
 import { ask, el, keepAwake, save, settings, starsFor } from './ui.js';
 
 const view = el('#view');
+// What only a phone, or only a computer, can do or be told (style.css).
+document.documentElement.dataset.on = phone ? 'phone' : 'computer';
 let stage, shop, running, lists, photo, all = [], job = null;
 
 /** The bends in the book, easiest first. */
@@ -94,12 +97,12 @@ function showSettings() {
   const box = el('#inputs');
   box.innerHTML = `<form method="dialog"><h3 tabindex="-1" autofocus>Settings</h3>
     <label>Help<select data-set="skill">${options([['apprentice', 'Apprentice: show me'], ['journeyman', 'Journeyman: no numbers, my own foot']])}</select></label>
-    <label>Bend with<select data-set="motion">${options([['true', 'Tipping the phone'], ['false', 'My finger']])}</select></label>
-    <label>Tipping feels<select data-set="gain">${options([['0.8', 'Heavy: tip a lot'], ['1.3', 'Normal'], ['2', 'Light: tip a little']])}</select></label>
+    ${phone ? `<label>Bend with<select data-set="motion">${options([['true', 'Tipping the phone'], ['false', 'My finger']])}</select></label>
+    <label>Tipping feels<select data-set="gain">${options([['0.8', 'Heavy: tip a lot'], ['1.3', 'Normal'], ['2', 'Light: tip a little']])}</select></label>` : ''}
     <label>Bender<select data-set="brand">${options(lists.brands.map((s, i) => [i, s]))}</select></label>
     <label>Pipe, for your own sizes<select data-set="size">${options(lists.sizes.map((s, i) => [i, `${s} EMT`]))}</select></label>
     <p id="toolnote" class="hint"></p>
-    <label>Picture<select data-set="quality">${options([['low', 'Light: old phones, saves battery'], ['medium', 'Medium'], ['high', 'Best']])}</select></label>
+    <label>Picture<select data-set="quality">${options([['auto', 'Automatic: what this ' + (phone ? 'phone' : 'computer') + ' can do'], ['bare', 'Lightest: very weak or old'], ['low', 'Light: saves battery'], ['medium', 'Medium'], ['high', 'Best']])}</select></label>
     <button class="go">Done</button></form>`;
   const note = () => {
     const t = core.tool(settings.size, settings.brand);
@@ -155,7 +158,7 @@ function startLevel(level) {
  */
 async function useMotion(title, why, refusable = true) {
   const { motion } = stage;
-  if (motion.live() || motion.blocked()) return;
+  if (!phone || motion.live() || motion.blocked()) return;
   if (motion.asks() && !settings.agreed) {
     const yes = await ask(title, `${why} Your phone will ask next: choose <b>Allow</b>. Nothing leaves the phone.`, 'Use motion', refusable ? 'Just use my finger' : 'Not now', () => motion.start());
     if (!yes) { if (refusable) { settings.motion = false; save(); } return; }
@@ -181,7 +184,14 @@ async function startJob(next, where) {
   } else if (settings.motion) await useMotion('Your phone is the bender handle', 'Hold your thumb on the pipe and tip the phone toward you: the pipe bends with it.');
   job = next;
   const wait = setTimeout(() => { el('#wait').hidden = false; }, 150);
-  shop ??= new stage.Shop(view, settings.quality);
+  try {
+    shop ??= new stage.Shop(view, settings.quality, settings.found, (found) => { settings.found = found; save(); });
+  } catch {
+    clearTimeout(wait);
+    el('#wait').hidden = true;
+    await ask('No 3D in this browser', `The shop needs WebGL, and this browser does not give it. Update the browser, or turn on <b>graphics acceleration</b> in its settings, and open the page again.`, 'OK', 'Back');
+    return;
+  }
   size();
   if (where !== 'camera') await shop.ready.catch(() => {});
   clearTimeout(wait);
@@ -205,17 +215,20 @@ async function startJob(next, where) {
 }
 
 let last = 0, looping = false;
+/** When a hand was last on anything. */
+let touched = 0;
+for (const k of ['pointerdown', 'pointermove', 'pointerup', 'keydown', 'keyup', 'wheel', 'click']) window.addEventListener(k, () => { touched = performance.now(); }, { capture: true, passive: true });
 function loop() {
   if (looping) return;
   looping = true;
   requestAnimationFrame(function step(t) {
-    const dt = Math.min(0.12, (t - last) / 1000 || 0.016);
+    const dt = Math.min(0.12, Math.max(0, t - last) / 1000 || 0.016);
     last = t;
     if (!running || running.xr) { looping = false; return; }
     running.frame(dt);
     running.faceSigns?.();
     // While floor tracking winds down the picture still belongs to it.
-    if (!view.hidden && !shop.renderer.xr.isPresenting) shop.render();
+    if (!view.hidden && !shop.renderer.xr.isPresenting) shop.show(t - touched < 300 || (running.busy?.() ?? true));
     requestAnimationFrame(step);
   });
 }
@@ -228,6 +241,16 @@ view.addEventListener('pointerdown', (e) => {
 });
 view.addEventListener('pointermove', (e) => running?.move?.(e));
 for (const k of ['pointerup', 'pointercancel']) view.addEventListener(k, (e) => running?.up?.(e));
+view.addEventListener('wheel', (e) => { e.preventDefault(); running?.wheel?.(e); }, { passive: false });
+for (const k of ['keydown', 'keyup']) window.addEventListener(k, (e) => {
+  const screen = document.body.dataset.screen, on = document.activeElement;
+  // A key let go is always heard: nothing may be left pulling.
+  if (k === 'keydown' && (e.ctrlKey || e.metaKey || e.altKey || document.querySelector('dialog[open]') || on?.matches('input, select, textarea'))) return;
+  if (k === 'keydown' && e.key === 'Escape' && DEPTH[screen]) { e.preventDefault(); go(above(screen)); return; }
+  // Enter on a button picked with Tab presses that one.
+  if (screen !== 'shop' || (e.key === 'Enter' && on?.matches('button, summary'))) return;
+  if (running?.key?.(e.key, k === 'keydown', e.repeat)) e.preventDefault();
+});
 // A long press is a hold here, not a menu, a magnifying glass or a pinch.
 view.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 for (const s of ['#view', '#shop', '#camera']) el(s).addEventListener('contextmenu', (e) => e.preventDefault());
