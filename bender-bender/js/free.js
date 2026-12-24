@@ -1,14 +1,26 @@
 // Free bend: a straight pipe and no job. You say what the next bend is, make it with the same hands as in the jobs, and
 // go on for as long as there is pipe.
 import * as core from './core.js';
-import { dispose, markRing, placeOn } from './models.js';
-import { Lesson, restingPlace } from './lesson.js';
+import * as THREE from '../vendor/three.js';
+import * as motion from './motion.js';
+import { IN, dispose, label, markRing, placeOn, v3 } from './models.js';
+import { Lesson } from './lesson.js';
 import { tidy } from './jobs.js';
+import * as sound from './sound.js';
 import { el } from './ui.js';
 
 const ANGLES = [5, 10, 15, 22.5, 30, 45, 60, 90];
 /** How far the pipe is turned from the last bend, degrees. */
-const WAYS = [['0', 'Same way as the last bend'], ['180', 'The opposite way'], ['90', 'A quarter turn one way'], ['-90', 'A quarter turn the other way'], ['eye', 'I turn it by eye']];
+const WAYS = [['lie', 'As it lies'], ['0', 'Same way'], ['180', 'Opposite'], ['90', 'Quarter +'], ['-90', 'Quarter −'], ['eye', 'By eye']];
+const wayName = (v, t, hands) => (v === 'eye' && hands ? 'Twist phone' : t);
+
+/** Turning by button: a tap is a step, a hold keeps going, degrees and degrees a second. */
+const STEP = 15, SPIN = 60, TAP = 0.25;
+/** How near the pipe a finger has to come down to mark it, pixels. */
+const REACH = 44;
+/** The buttons that turn the pipe. */
+const TURN = '<div class="row turn"><button id="rollleft">⟲ Left</button><button data-do="reverse">Reverse</button><button id="rollright">Right ⟳</button></div>';
+const signed = (d) => ((d + 540) % 360 + 360) % 360 - 180;
 
 export const freeJob = (size, brand, length) => ({ id: 'free', free: true, name: 'Free bend', says: '', size, brand, from: 'A', length, target: [], tips: [], lines: [] });
 
@@ -19,18 +31,27 @@ function pullFor(size, brand, angle) {
   return high;
 }
 
+/** The middle of the longest straight piece: laid on that, the pipe stays inside the room. */
+function middleOf(bends, length) {
+  const ends = [...bends].sort((a, b) => a.start - b.start).map((b) => [b.start, b.start + (b.radius * b.angle * Math.PI) / 180]);
+  let from = 0, best = [0, 0];
+  for (const [start, end] of [...ends, [length, length]]) { if (start - from > best[1] - best[0]) best = [from, start]; from = end; }
+  return (best[0] + best[1]) / 2;
+}
+
 export class FreeBend extends Lesson {
-  /** After each thing done: mark, set the bender, bend, and back to choosing. */
+  /** After each thing done: the bender is on, bend; bent, and straight on to the next mark. */
   next() {
     this.release();
-    if (this.doing === 'mark') return this.setIt();
     if (this.doing === 'set') { this.doing = 'bend'; return this.bendStep(this.plan); }
     if (this.doing === 'bend') this.lastRoll = this.roll;
     this.choose();
   }
 
+  /** The whole pipe, waiting for the next mark. This is where every bend begins and where it comes back to. */
   choose() {
     this.doing = 'choose';
+    this.coach?.close();
     this.phase = 'idle';
     this.set = null;
     this.guided = false;
@@ -38,68 +59,248 @@ export class FreeBend extends Lesson {
     this.orbit = { yaw: 0, pitch: 0, zoom: 1 };
     this.bender.visible = false;
     if (this.flag) this.flag.visible = false;
-    if (this.pencil) this.pencil.visible = false;
-    this.seat.hook = 'A';
-    this.focus = restingPlace(this.bends, this.job.length);
-    this.near = null;
-    if (this.bends.length) { this.turnUp(this.shape); this.frameOn(this.shape); }
+    this.spin = null;
+    this.sliding = false;
+    this.spot = null;
+    this.seat.hook = this.end ??= 'A';
+    this.focus = middleOf(this.bends, this.job.length);
+    if (this.bends.length) this.turnUp(this.shape);
+    this.frameOn(this.shape);
     this.view = 'whole';
     this.lay();
     this.clearSigns();
     this.signBends();
+    this.clearTags();
+    if (this.pencil) this.pencil.visible = false;
+    this.tags = { zero: { sign: label('0"', '#fff', '#14161a'), at: this.end === 'A' ? 0 : this.job.length } };
+    this.root.add(this.tags.zero.sign);
     el('#dots').innerHTML = '';
-    this.why('Pick a bend, then mark, set the bender and pull. The angle you pick is where the pipe ends up: it is pulled a little past, and springs back.');
+    this.why('Tap the pipe where the mark goes; slide your finger or use the buttons to move it. Left and Right roll the pipe: tap for a step, or hold. Reverse swings it end for end. The black 0 is the end you measure from. The angle you pick is where the pipe ends up: it is pulled a little past, and springs back.');
     const n = this.bends.length, scrap = this.flats.some((f) => f.ovality > 0.1);
-    this.say(scrap ? 'That one kinked. Undo it, or start a new pipe.' : n ? `${n} bend${n > 1 ? 's' : ''}. What next?` : 'A straight pipe. What do you want to bend?', scrap ? 'bad' : '');
-    const { angle = '90', way = '180' } = this.picked ?? {}, option = (v, t, on) => `<option value="${v}"${String(v) === on ? ' selected' : ''}>${t}</option>`;
-    const findings = n ? core.bendsCheck(this.size, this.job.length, this.bends) ?? [] : [], wrong = findings.filter((f) => !f.passed).length;
-    this.controls(`<p class="hint">${core.inches(this.job.length)} of ${core.catalog().sizes[this.size]} EMT.</p>
-      <label>Bend it<select id="freeangle">${ANGLES.map((a) => option(a, `${a}°`, angle)).join('')}${option('any', 'I stop where I like', angle)}</select></label>
-      ${n ? `<label>Which way<select id="freeway">${WAYS.map(([v, t]) => option(v, t, way)).join('')}</select></label>` : ''}
-      <button class="go" data-do="begin">Mark the pipe</button>
+    this.say(scrap ? 'That one kinked. Undo it, or start a new pipe.' : `${n ? `Bend ${n + 1}: tap` : 'Tap'} the pipe where the mark goes.`, scrap ? 'bad' : '');
+    this.choices();
+  }
+
+  /** What the next bend is to be, and once there is a mark, the buttons that move it. */
+  choices() {
+    if (el('#freeangle')) this.picked = { angle: el('#freeangle').value, way: el('#freeway')?.value ?? this.picked?.way };
+    const n = this.bends.length, marked = this.spot !== null, angle = this.picked?.angle ?? '90', way = this.picked?.way ?? (this.hands ? 'eye' : '180');
+    const option = (v, t, on) => `<option value="${v}"${String(v) === on ? ' selected' : ''}>${t}</option>`;
+    const findings = n && !marked ? core.bendsCheck(this.size, this.job.length, this.bends) ?? [] : [], wrong = findings.filter((f) => !f.passed).length;
+    this.controls(`${marked ? `<div class="row moves">${[[-1, '−1"'], [-0.0625, '−1/16'], [0.0625, '+1/16'], [1, '+1"']].map(([v, t]) => `<button data-do="moveMark" data-arg="${v}">${t}</button>`).join('')}</div>` : TURN}
+      <div class="row"><label>Bend it<select id="freeangle">${ANGLES.map((a) => option(a, `${a}°`, angle)).join('')}${option('any', 'By feel', angle)}</select></label>
+      ${n ? `<label>Which way<select id="freeway">${WAYS.map(([v, t]) => option(v, wayName(v, t, this.hands), way)).join('')}</select></label>` : ''}</div>
+      ${marked ? '<button class="go" data-do="begin">Put the bender on</button>' : ''}
       <div class="row">${this.before.length ? '<button data-do="undo">Undo last bend</button>' : ''}<button data-do="again">New pipe</button></div>
-      ${n ? `<details><summary>The inspector's list${wrong ? `: ${wrong} to fix` : ': all passed'}</summary><ul class="report">${findings.map((f) => `<li class="${f.passed ? 'ok' : 'bad'}"><b>${f.check}</b> ${f.detail} <small>${f.rule}</small></li>`).join('')}</ul></details>` : ''}`);
+      ${n && !marked ? `<details><summary>The inspector's list${wrong ? `: ${wrong} to fix` : ': all passed'}</summary><ul class="report">${findings.map((f) => `<li class="${f.passed ? 'ok' : 'bad'}"><b>${f.check}</b> ${f.detail} <small>${f.rule}</small></li>`).join('')}</ul></details>` : ''}`);
+    if (!marked) this.turners();
+  }
+
+  /** All of the pipe in the picture, not only the bends. */
+  frameOn(shape) {
+    this.lay();
+    const { n, count } = shape, on = [];
+    for (let i = 0; i < count; i += Math.max(1, Math.floor(count / 60))) on.push(v3([1, 2, 3].map((k) => n[i * 10 + k])));
+    on.push(v3(core.at(shape, shape.length).position));
+    this.near = on.map((p) => p.multiplyScalar(IN).applyMatrix4(this.pipe.matrix));
+  }
+
+  /** A pipe is long and thin: it runs up a tall screen and across a wide one. */
+  standFor(tall) { return tall ? new THREE.Vector3(0.3, 1, -0.45) : new THREE.Vector3(1, 0.9, 0.12); }
+
+  // ---- The mark
+
+  /** Where on the glass a place on the pipe is. */
+  onGlass(along) {
+    const p = v3(core.at(this.shape, along).position).multiplyScalar(IN).applyMatrix4(this.pipe.matrix).applyMatrix4(this.root.matrixWorld).project(this.shop.camera);
+    const r = this.shop.renderer.domElement.getBoundingClientRect();
+    return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height];
+  }
+
+  /** The place on the pipe nearest to a finger, and how far from it, in pixels. */
+  under(x, y) {
+    let best = { at: 0, far: Infinity };
+    for (let at = 0; at <= this.job.length; at += 0.5) {
+      const [px, py] = this.onGlass(at), far = Math.hypot(px - x, py - y);
+      if (far < best.far) best = { at, far };
+    }
+    return best;
+  }
+
+  read(at) { return this.end === 'B' ? this.job.length - at : at; }
+
+  /** Puts the next mark at a place on the pipe, or moves it there. */
+  putAt(at) {
+    const first = this.spot === null, { length } = this.job;
+    at = Math.max(0.5, Math.min(length - 0.5, at));
+    if (at === this.spot) return;
+    this.spot = at;
+    const words = core.inches(this.read(at));
+    if (this.tags.mark) dispose(this.tags.mark.sign);
+    this.tags.mark = { sign: label(words, '#fff', '#c8200f'), at };
+    this.root.add(this.tags.mark.sign);
+    this.pencil ??= (() => { const m = markRing(this.shop, this.tool.od, this.shop.hot); m.userData.noShadow = true; this.pipe.add(m); return m; })();
+    this.pencil.visible = true;
+    placeOn(this.pencil, this.shape, at);
+    this.say(`Mark at ${words} from the 0 end. Slide it, or use the buttons.`);
+    if (first) { sound.scratch(); motion.buzz(15); this.choices(); }
+  }
+
+  /** By button or key, inches: + is away from the end you measure from. */
+  moveMark(by) { if (this.spot !== null) this.putAt(this.spot + (this.end === 'B' ? -1 : 1) * Number(by)); }
+
+  /** To the whole inch under a finger; the buttons do the rest. */
+  finger(at) { this.putAt(this.read(Math.round(this.read(at)))); }
+
+  down(e) {
+    const only = !this.touches.size || e.isPrimary, spot = this.doing === 'choose' && only && e.button !== 2 ? this.under(e.clientX, e.clientY) : null;
+    super.down(e);
+    this.sliding = !!spot && spot.far < REACH;
+    if (this.sliding) this.finger(spot.at);
+  }
+
+  move(e) {
+    const t = this.touches.get(e.pointerId);
+    if (!this.sliding || !t) { super.move(e); return; }
+    t.x = e.clientX;
+    t.y = e.clientY;
+    this.finger(this.under(t.x, t.y).at);
+  }
+
+  up(e) { this.sliding = false; super.up(e); }
+
+  letAllGo() { this.sliding = false; super.letAllGo(); }
+
+  faceSigns() {
+    super.faceSigns();
+    const c = this.shop.camera, up = new THREE.Vector3(0, 1, 0).applyQuaternion(c.quaternion), h = this.shop.renderer.domElement.getBoundingClientRect().height;
+    for (const [name, t] of Object.entries(this.tags ?? {})) {
+      const p = v3(core.at(this.shape, t.at).position).multiplyScalar(IN).applyMatrix4(this.pipe.matrix), far = c.position.distanceTo(p.clone().applyMatrix4(this.root.matrixWorld));
+      // As big on the glass from anywhere: metres in a pixel.
+      const px = (2 * far * Math.tan((c.fov * Math.PI) / 360)) / h;
+      t.sign.scale.setScalar(px * 26);
+      // Clear of the finger and of the angles.
+      t.sign.position.copy(p).addScaledVector(up, px * (name === 'mark' ? 46 : 26));
+      t.sign.quaternion.copy(c.quaternion);
+      t.sign.material.depthTest = false;
+      t.sign.renderOrder = name === 'mark' ? 5 : 4;
+      if (name === 'mark') this.pencil.scale.set((this.tool.od * IN) / 2 + px * 2, px * 7, (this.tool.od * IN) / 2 + px * 2);
+    }
+  }
+
+  // ---- Turning the pipe by button
+
+  turners() { for (const [id, way] of [['#rollleft', -1], ['#rollright', 1]]) this.hold(id, (on) => (on ? this.startSpin(way) : this.stopSpin())); }
+
+  startSpin(way) {
+    if (this.spin || !['choose', 'set'].includes(this.doing)) return;
+    this.clearSigns();
+    this.spin = { way: way * (this.seat.hook === 'A' ? 1 : -1), t: 0, from: this.roll };
+  }
+
+  stopSpin() {
+    const s = this.spin;
+    if (!s) return;
+    this.spin = null;
+    const last = this.lastRoll ?? 0;
+    // From the last bend: a tap goes to the next step, a hold stops on the degree, or true if it is near a quarter.
+    let to = s.t < TAP ? (s.way > 0 ? Math.floor((s.from - last) / STEP + 1.001) : Math.ceil((s.from - last) / STEP - 1.001)) * STEP : Math.round(this.roll - last);
+    const quarter = Math.round(to / 90) * 90;
+    if (s.t >= TAP && Math.abs(to - quarter) <= 4) to = quarter;
+    this.roll = last + to;
+    this.turned();
+  }
+
+  /** The pipe lies another way than it did: that is now the way of the next bend. */
+  turned() {
+    if (this.doing === 'set') {
+      this.plan.roll = this.roll;
+      this.byEye = false;
+      this.placeBender();
+    } else {
+      const way = el('#freeway');
+      if (way) way.value = 'lie';
+      this.frameOn(this.shape);
+      this.lay();
+      this.clearSigns();
+      this.signBends();
+    }
+    const by = Math.round(Math.abs(signed(this.roll - (this.lastRoll ?? 0))));
+    if (this.bends.length) this.say(by === 0 ? 'It lies the same way as your last bend.' : by === 180 ? 'It lies the opposite way to your last bend.' : `Turned ${by}° from your last bend.`);
+  }
+
+  /** End for end. */
+  reverse() {
+    if (this.spin) this.stopSpin();
+    this.end = this.seat.hook = this.seat.hook === 'A' ? 'B' : 'A';
+    if (this.doing === 'set') { this.placeBender(); return; }
+    this.frameOn(this.shape);
+    this.clearSigns();
+    this.signBends();
+    this.tags.zero.at = this.end === 'A' ? 0 : this.job.length;
+    this.say(this.end === 'A' ? 'Back the first way round.' : 'Reversed: you measure from the other end now.');
+  }
+
+  frame(dt) {
+    if (this.spin) {
+      this.spin.t += dt;
+      if (this.spin.t >= TAP) this.roll += this.spin.way * SPIN * dt;
+      this.lay();
+      if (this.doing === 'set') this.bender.visible = true;
+    }
+    super.frame(dt);
+  }
+
+  busy() { return !!this.spin || super.busy(); }
+
+  key(name, down, again) {
+    if (this.doing !== 'choose' || !/^Arrow(Left|Right)$/.test(name)) return super.key(name, down, again);
+    // Before there is a mark the arrows roll the pipe; then they move the mark, faster while held.
+    if (this.spot !== null && !this.spin) { if (down) this.moveMark((name === 'ArrowLeft' ? -1 : 1) * (again ? 0.5 : 1 / 16)); return true; }
+    if (!down) this.stopSpin(); else if (!again) this.startSpin(name === 'ArrowLeft' ? -1 : 1);
+    return true;
   }
 
   begin() {
-    const angle = el('#freeangle').value, way = el('#freeway')?.value ?? this.picked?.way ?? '180', last = this.lastRoll ?? 0;
+    this.stopSpin();
+    const angle = el('#freeangle').value, way = el('#freeway')?.value ?? this.picked?.way ?? (this.hands ? 'eye' : '180'), last = this.lastRoll ?? 0;
     this.picked = { angle, way };
     this.before.push({ bends: this.bends, flats: this.flats, marks: [...this.marks], lastRoll: this.lastRoll });
     this.byEye = way === 'eye';
-    this.plan = { kind: 'bend', roll: this.bends.length ? (this.byEye ? this.roll : last + Number(way)) : 0, angle: null, pullTo: null, text: '' };
+    this.plan = { kind: 'bend', roll: this.bends.length ? (this.byEye || way === 'lie' ? this.roll : last + Number(way)) : 0, angle: null, pullTo: null, text: '' };
     if (angle !== 'any') {
       this.plan.angle = Number(angle);
       this.plan.pullTo = pullFor(this.size, this.brand, this.plan.angle);
       this.plan.text = `Pull to ${this.plan.pullTo.toFixed(0)}° and the steel springs back to ${tidy(this.plan.angle)}°.`;
     }
     this.clearSigns();
-    this.doing = 'mark';
-    this.why('Slide the tape to any place and mark it. The arrow on the shoe goes on this mark next.');
-    this.mark({ at: Math.min(26, this.job.length / 2) });
-    this.offerBack();
-  }
-
-  putMark() {
-    // To the sixteenth, as the tape reads.
-    this.focus = Math.round(this.focus * 16) / 16;
-    super.putMark();
+    this.clearTags();
+    this.job.from = this.end;
+    this.pencil.visible = false;
+    this.addMark(this.spot);
+    this.setIt();
   }
 
   setIt() {
     this.doing = 'set';
     const at = this.marks.at(-1);
-    this.why('The hook points at the end that comes up. Turn round to bend the other end. Arrow for a stub, star for the back of a 90, notch for the middle of a saddle.');
-    this.setBender({ at, mark: 'arrow', hook: 'A' });
+    this.why('The hook points at the end that comes up. Reverse to bend the other end, Left and Right to roll the pipe. Arrow for a stub, star for the back of a 90, notch for the middle of a saddle.');
+    this.setBender({ at, mark: 'arrow', hook: this.end });
     this.onMark = at;
+    // It is on the mark already, and a drag moves it: here the pipe is what needs turning.
+    this.panel.querySelector('[data-do="turnRound"]').parentElement.outerHTML = TURN;
+    this.panel.querySelector('[data-do="reverse"]').onclick = () => this.reverse();
+    this.turners();
     this.slideTo(at);
     this.offerBack();
   }
 
   offerBack() {
     const b = document.createElement('button');
-    b.textContent = 'Pick again';
+    b.textContent = 'Move the mark';
     b.id = 'pickagain';
-    b.onclick = () => this.undo();
+    // Back to the mark, where it was.
+    b.onclick = () => { const at = this.marks.at(-1); this.undo(); this.putAt(at); };
     this.panel.append(b);
   }
 
@@ -143,5 +344,11 @@ export class FreeBend extends Lesson {
   clearSigns() {
     for (const s of this.signs ?? []) { dispose(s); this.root.remove(s); }
     this.signs = [];
+  }
+
+  /** The signs on the end and on the mark. */
+  clearTags() {
+    for (const t of Object.values(this.tags ?? {})) dispose(t.sign);
+    this.tags = {};
   }
 }

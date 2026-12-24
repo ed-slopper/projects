@@ -13,7 +13,7 @@ import { phone } from './device.js';
 import { tidy } from './jobs.js';
 import { grade, judge } from './judge.js';
 import { Tape } from './tape.js';
-import { el, saveStars, settings } from './ui.js';
+import { el, saveStars, save, settings } from './ui.js';
 
 const RAD = Math.PI / 180;
 /** How fast arms can work the handle, degrees a second. */
@@ -24,6 +24,8 @@ const THUMB = 36;
 const PULLS_IN = 0.2;
 /** With help on, the handle rests this long past the place to let go before it goes on, degrees. */
 const REST = 7;
+/** The same with the phone as the bender. */
+const REST_HANDS = 25;
 /** Holding a key: how fast it pulls and turns, degrees a second. */
 const KEY_PULL = 26, KEY_TURN = 50;
 const NAMES = { arrow: 'Arrow', star: 'Star', notch: 'Notch' };
@@ -392,7 +394,7 @@ export class Lesson {
       const read = (at) => (from === 'B' ? length - at : at), on = Math.abs(v - this.goal) <= 1 / 32;
       this.tape.show(read(v), this.guided ? read(this.goal) : null);
       const many = this.job.lines.filter((l) => l.kind === 'mark').length, n = many > 1 ? ` ${this.marks.length + 1} of ${many}` : '';
-      if (this.job.free) this.say(`${core.inches(v)} from the end. Slide the tape where you like.`);
+      if (this.job.free) this.say(`${core.inches(read(v))} from the end. Slide the tape where you like.`);
       else this.say(on && this.guided ? `${core.inches(read(v))}: mark it.` : `Mark${n}: slide the tape to ${core.inches(read(this.goal))}.`);
       el('#markit').disabled = this.guided && Math.abs(v - this.goal) > 0.13;
     } else if (this.phase === 'set') {
@@ -518,8 +520,39 @@ export class Lesson {
   /** Whether the phone itself moves things. */
   tilts() { return settings.motion && motion.live(); }
 
+  /** The phone is the bender: it is followed with no finger on the glass. Free bend starts that way. */
+  get hands() { return phone && this.tilts() && (settings.hands ?? !!this.job.free); }
+
+  /** Changes between holding the phone and holding the pipe with a thumb. The sensors may only be asked for in the tap. */
+  async swapHands() {
+    const on = !this.hands, ask = on && !motion.live() ? motion.start() : null;
+    this.release();
+    if (ask && !(await ask)) { this.say(motion.blocked() ? 'Your phone said no to motion. Close this page, open it again, and choose Allow.' : 'This phone sends no motion here. Use your finger.', 'bad'); return; }
+    settings.hands = on;
+    if (on) settings.motion = true;
+    save();
+    if (this.phase === 'roll') this.showRoll(); else if (this.phase === 'bend') { this.showBend(); this.teach(); }
+    this.handsWord();
+  }
+
+  handsButton() { return phone && motion.possible() ? '<button id="hands" data-do="swapHands"></button>' : ''; }
+  handsWord() { const b = this.panel.querySelector('#hands'); if (b) b.textContent = this.hands ? 'Use my thumb instead' : 'Make the phone the bender'; }
+
+  /** Takes hold by itself once the phone is held still, and leaned back far enough to have room to pull. */
+  arm(dt) {
+    const { pull, turn } = motion.since();
+    this.steady = Math.hypot(pull, turn) > 4 ? 0 : (this.steady ?? 0) + dt;
+    if (!this.steady) motion.grab();
+    const back = this.phase === 'roll' || motion.lean() < 45;
+    if (back && this.steady > 0.7) {
+      this.steady = 0;
+      this.grasp(0, 0);
+      if (this.phase === 'roll') this.showRoll(); else this.showBend();
+    } else if (this.phase === 'roll' || !this.set.loaded) this.say(back ? 'Hold the phone still...' : 'Lean the phone back, like a tray.');
+  }
+
   /** How to pull, in the words of what is in your hand. */
-  pulling() { return this.tilts() ? 'tip the phone toward you' : phone ? 'drag down' : 'drag down, or hold the down arrow key'; }
+  pulling() { return this.hands ? 'tip the top of the phone toward you' : this.tilts() ? 'tip the phone toward you' : phone ? 'drag down' : 'drag down, or hold the down arrow key'; }
 
   turnPipe(line) {
     this.phase = 'roll';
@@ -527,7 +560,12 @@ export class Lesson {
     this.rollFrom = this.roll;
     this.why(`The next bend has to lie true with the last one. If the pipe is not turned right in the bender the bends come out twisted: a dog-leg.${this.tilts() ? ' If the picture flips over while you turn, switch on your phone\'s rotation lock.' : ''}`);
     this.controls(`<div class="dial"><b id="rolled"></b><span id="rollgoal"></span></div>
-      <button class="go" id="straight" data-do="pullPhase">That's straight</button>`);
+      <div class="row"><button id="rollleft">⟲ Left</button><button id="rollright">Right ⟳</button></div>
+      <button class="go" id="straight" data-do="pullPhase">That's straight</button>${this.handsButton()}`);
+    this.handsWord();
+    this.steady = 0;
+    // The same as the arrow keys: hold to turn.
+    for (const [id, name] of [['#rollleft', 'ArrowLeft'], ['#rollright', 'ArrowRight']]) this.hold(id, (on) => { if (on && this.hands) this.release(); this.key(name, on, false); });
     this.showRoll();
   }
 
@@ -540,7 +578,7 @@ export class Lesson {
     el('#rolled').textContent = this.guided ? `${Math.abs(off).toFixed(0)}°` : `${Math.abs(by).toFixed(0)}°`;
     el('#rolled').className = this.guided && right ? 'ok' : '';
     el('#rollgoal').textContent = this.guided ? (right ? 'true ✓' : 'to go') : 'turned';
-    this.say(this.guided && right ? 'It lies true. Go on.' : this.tilts() ? 'Hold the pipe and turn the phone like a wheel.' : phone ? 'Hold the pipe and drag sideways to turn it.' : 'Drag the pipe sideways to turn it, or hold an arrow key.');
+    this.say(this.guided && right ? 'It lies true. Go on.' : this.hands ? 'Turn the phone like a steering wheel: the pipe twists with it.' : this.tilts() ? 'Hold the pipe and turn the phone like a wheel.' : phone ? 'Hold the pipe and drag sideways to turn it.' : 'Drag the pipe sideways to turn it, or hold an arrow key.');
     el('#straight').disabled = this.guided && Math.abs(off) > 3;
   }
 
@@ -557,17 +595,19 @@ export class Lesson {
     s.bend = null;
     const foot = !this.easy;
     this.controls(`
-      <div class="gauge">${this.guided ? protractor(this.line.angle, this.line.pullTo) : ''}<b id="angle">0°</b><span id="goal">${this.guided ? `let go at <strong>${this.line.pullTo.toFixed(0)}°</strong>` : this.easy ? 'let go where you like' : 'by the marks on the shoe'}</span></div>
-      <div class="row">${foot ? `<button id="foot"${phone ? '>Hold: foot on it' : ' aria-pressed="false">Foot on it (F)'}</button>` : ''}<button id="open" hidden>Hold: ease it open</button><button class="go" id="benddone" data-do="bendDone" ${this.guided ? 'hidden' : ''}>Done</button></div>`);
+      <div class="gauge">${this.guided ? protractor(this.line.angle, this.line.pullTo) : ''}<b id="angle">0°</b><span id="goal">${this.guided ? `${this.hands ? 'lean back at' : 'let go at'} <strong>${this.line.pullTo.toFixed(0)}°</strong>` : this.easy ? (this.hands ? 'lean back where you like' : 'let go where you like') : 'by the marks on the shoe'}</span></div>
+      <div class="row">${foot ? `<button id="foot"${phone ? '>Hold: foot on it' : ' aria-pressed="false">Foot on it (F)'}</button>` : ''}<button id="open" hidden>Hold: ease it open</button><button class="go" id="benddone" data-do="bendDone" ${this.guided ? 'hidden' : ''}>Done</button></div>${this.handsButton()}`);
+    this.handsWord();
+    this.steady = 0;
     this.foot = !foot;
     if (phone) this.hold('#foot', (on) => this.footOn(on));
     // One mouse cannot hold two things: here a click puts the foot on and it stays.
     else this.panel.querySelector('#foot')?.addEventListener('click', () => this.footOn(!this.foot));
-    this.hold('#open', (on) => { this.opening = on; });
+    this.hold('#open', (on) => { if (on && this.hands) this.release(); this.opening = on; });
     this.bender.userData.boot.visible = this.foot && !s.air;
     this.handle = 0;
     this.showBend();
-    if (!settings.taught) this.teach();
+    if (!(this.hands ? settings.taughtHands : settings.taught)) this.teach();
   }
 
   footOn(on) {
@@ -648,7 +688,7 @@ export class Lesson {
     this.release();
     this.letGo();
     this.opening = false;
-    if (this.set.angle < 1) { this.say('Nothing is bent yet. Hold the pipe and pull.'); return; }
+    if (this.set.angle < 1) { this.say('Nothing is bent yet. ' + (this.hands ? 'Tip the phone toward you.' : 'Hold the pipe and pull.')); return; }
     this.coach?.close();
     this.phase = 'idle';
     sound.working(0);
@@ -683,12 +723,13 @@ export class Lesson {
       done.classList.toggle('go', good);
     }
     this.needle();
-    let text = `Hold the pipe and ${this.pulling()}.`, tone = '';
+    const hands = this.hands, off = hands ? 'lean the phone back' : 'let go';
+    let text = hands ? 'The phone is the handle: tip the top toward you.' : `Hold the pipe and ${this.pulling()}.`, tone = '';
     if (s.loaded) {
       const lb = Math.round(this.feel?.moment ? this.feel.moment / this.tool.handle : 0);
-      text = this.guided ? `Pull to ${this.line.pullTo.toFixed(0)}°, then let go.` : `${lb} lb on the handle.`;
+      text = this.guided ? `Pull to ${this.line.pullTo.toFixed(0)}°, then ${off}.` : `${lb} lb on the handle.${hands ? ' Lean back to let it spring.' : ''}`;
     } else if (this.guided && good) text = `It sprang back to ${tidy(s.angle)}°. That's it.`;
-    else if (this.guided && s.angle > 1) text = over > 0 ? `${tidy(over)}° too far. Hold the button to ease it open.` : `${tidy(-over)}° short. ${this.tilts() ? 'Lean back, hold again and pull.' : 'Hold and pull some more.'}`;
+    else if (this.guided && s.angle > 1) text = over > 0 ? `${tidy(over)}° too far. Hold the button to ease it open.` : `${tidy(-over)}° short. ${hands ? 'Tip it toward you again.' : this.tilts() ? 'Lean back, hold again and pull.' : 'Hold and pull some more.'}`;
     else if (!this.guided && s.angle > 1) text = `It sprang back ${(s.furthest - s.angle).toFixed(1)}°. Done, or pull more?`;
     if (this.feel?.ovality > 0 && !this.foot) { text = `Going flat, ${(this.feel.ovality * 100).toFixed(0)}%. Get your foot on it!`; tone = 'bad'; }
     if (!s.air && this.handle >= this.limit() - 0.2) text = 'The handle is on the floor. That is as far as it goes.';
@@ -717,14 +758,14 @@ export class Lesson {
   down(e) {
     sound.wake();
     // The first finger on the glass: any others still listed were lost without a word.
-    if (e.isPrimary) { this.release(); this.touches.clear(); }
+    if (e.isPrimary) { if (!this.hands) this.release(); this.touches.clear(); }
     this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (this.touches.size === 2) { this.pinch = this.spread(); this.release(); return; }
+    if (this.touches.size === 2) { this.pinch = this.spread(); if (!this.hands) this.release(); return; }
     this.main = { id: e.pointerId, x: e.clientX, y: e.clientY };
     this.pressed = null;
     // The right button looks round, whatever is being done.
     this.looking = e.button === 2;
-    if (!this.looking) this.grasp(e.clientX, e.clientY);
+    if (!this.looking && !this.hands) this.grasp(e.clientX, e.clientY);
   }
 
   /** Takes hold of the pipe, with the sign for it over a place on the page. */
@@ -733,7 +774,7 @@ export class Lesson {
       motion.grab();
       this.held = { handle: this.handle ?? 0, roll: this.roll, slid: 0 };
       const grip = el('#grip');
-      grip.hidden = false;
+      grip.hidden = this.hands;
       grip.className = '';
       grip.textContent = 'Holding';
       // Over the finger, where the finger does not cover it.
@@ -761,7 +802,7 @@ export class Lesson {
       this.pinch = now;
       this.orbit.yaw -= dx * 0.004;
       this.orbit.pitch += dy * 0.003;
-    } else if (this.held) {
+    } else if (this.held && !this.hands) {
       const bend = this.phase === 'bend';
       let by = bend ? dy : dx;
       if (this.tilts()) {
@@ -856,11 +897,11 @@ export class Lesson {
   }
 
   /** True while something moves by itself or in your hand. */
-  busy() { return !!(this.held || this.flight || this.pressed || this.opening || this.touches.size); }
+  busy() { return !!(this.held || (this.hands && /^(bend|roll)$/.test(this.phase)) || this.flight || this.pressed || this.opening || this.touches.size); }
 
   up(e) {
     this.touches.delete(e.pointerId);
-    if (this.main?.id === e.pointerId) this.release();
+    if (this.main?.id === e.pointerId && !this.hands) this.release();
   }
 
   /** The page lost the fingers: a call, another app, a dialog. */
@@ -869,7 +910,7 @@ export class Lesson {
     this.opening = false;
     this.release();
     this.touches.clear();
-    for (const q of ['#foot', '#open']) this.panel.querySelector(q)?.letGo?.();
+    for (const q of ['#foot', '#open', '#rollleft', '#rollright']) this.panel.querySelector(q)?.letGo?.();
   }
 
   release() {
@@ -894,6 +935,7 @@ export class Lesson {
   frame(dt) {
     if (this.pressed) this.keep(dt);
     if (this.phase === 'bend') this.coach?.watch();
+    if (this.hands && !this.held && !this.opening && !this.pressed && /^(bend|roll)$/.test(this.phase)) this.arm(dt);
     if (this.held && this.phase === 'bend') this.work(dt);
     else if (this.held && this.phase === 'roll') {
       const turn = this.tilts() ? motion.since().turn : 0;
@@ -933,9 +975,12 @@ export class Lesson {
     const s = this.set;
     const tilt = this.tilts() ? motion.since().pull : 0;
     let want = Math.max(0, Math.min(this.limit(), this.held.handle + tilt * settings.gain));
+    // Leaned back past where it began: that is the new beginning, so there is always room to pull.
+    if (this.hands) this.held.handle = Math.max(this.held.handle, -tilt * settings.gain);
     // With help on, the handle comes to rest where it is time to let go, unless you really lean on it.
     const stop = this.line.pullTo + 0.4;
-    if (this.guided && want > stop) want = Math.max(stop, want - REST);
+    // Leaning back takes longer than lifting a thumb.
+    if (this.guided && want > stop) want = Math.max(stop, want - (this.hands ? REST_HANDS : REST));
     const rate = HANDLE_RATE * dt;
     const before = this.handle;
     this.handle += Math.max(-rate * 2, Math.min(rate, (want - this.handle) * Math.min(1, dt * 12)));
@@ -944,6 +989,8 @@ export class Lesson {
     s.loaded = true;
     this.stuck = null;
     const least = core.relaxed(this.size, this.brand, s.furthest);
+    // The handle came back up off the steel: that is letting go.
+    if (this.hands && s.furthest > 2 && this.handle < least - 1) { this.letGo(); return; }
     const to = Math.max(least, this.handle);
     if (to > s.furthest) {
       if (to - s.angle < 0.15) return;
@@ -994,6 +1041,7 @@ export class Lesson {
     if (this.view === 'wall') {
       [eye, look] = this.standBack(tall).map((p) => p.sub(BENCH));
     } else if (this.view === 'whole' && this.near) {
+      if (this.standFor) eye = look.clone().add(this.standFor(tall));
       [eye, look] = this.backOff(eye, look, this.near);
     } else {
       if (s?.air && this.view === 'roll') { eye = new THREE.Vector3(1.0, 1.4, 1.05); look = new THREE.Vector3(0, 0.98, 0); }

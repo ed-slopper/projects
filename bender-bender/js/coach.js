@@ -10,6 +10,11 @@ const TILT = [
   { show: 'press', text: 'Let go: the steel springs back a little.', done: (l) => !l.held && !l.set.loaded },
   { show: 'back', text: 'Lean back, hold again and pull more.', done: (l, c) => l.set.furthest > c.start + 8 },
 ];
+const HANDS = [
+  { show: 'back', text: 'The phone is the bender. Lean it back like a tray and hold it still.', done: (l) => l.held },
+  { show: 'tilt', text: 'Tip the top of the phone toward you: that pulls the handle.', done: (l) => l.set.furthest > 12 },
+  { show: 'back', text: 'Lean it back: the steel springs back a little.', done: (l) => l.set.furthest > 2 && !l.set.loaded },
+];
 const DRAG = [
   { show: 'press', text: phone ? 'Press on the pipe and keep holding.' : 'Hold the mouse button on the pipe, or hold the down arrow key.', done: (l) => l.held },
   { show: 'drag', text: phone ? 'Drag down to pull.' : 'Drag down to pull, or keep the key down.', done: (l) => l.set.furthest > 12, needs: 0 },
@@ -20,7 +25,8 @@ const DRAG = [
 export class Coach {
   constructor(lesson) {
     this.lesson = lesson;
-    this.steps = settings.motion && motion.live() ? TILT : DRAG;
+    this.hands = lesson.hands;
+    this.steps = this.hands ? HANDS : settings.motion && motion.live() ? TILT : DRAG;
     this.i = 0;
     this.box = el('#coach');
     this.show();
@@ -47,7 +53,7 @@ export class Coach {
   }
 
   finish() {
-    settings.taught = true;
+    settings[this.hands ? 'taughtHands' : 'taught'] = true;
     save();
     this.close();
   }

@@ -97,7 +97,7 @@ function showSettings() {
   const box = el('#inputs');
   box.innerHTML = `<form method="dialog"><h3 tabindex="-1" autofocus>Settings</h3>
     <label>Help<select data-set="skill">${options([['apprentice', 'Apprentice: show me'], ['journeyman', 'Journeyman: no numbers, my own foot']])}</select></label>
-    ${phone ? `<label>Bend with<select data-set="motion">${options([['true', 'Tipping the phone'], ['false', 'My finger']])}</select></label>
+    ${phone ? `<label>Bend with<select data-set="grip">${options([['auto', 'Phone in Free bend, thumb in jobs'], ['hands', 'The phone is the bender'], ['thumb', 'Thumb held, tip the phone'], ['finger', 'My finger only']])}</select></label>
     <label>Tipping feels<select data-set="gain">${options([['0.8', 'Heavy: tip a lot'], ['1.3', 'Normal'], ['2', 'Light: tip a little']])}</select></label>` : ''}
     <label>Bender<select data-set="brand">${options(lists.brands.map((s, i) => [i, s]))}</select></label>
     <label>Pipe, for your own sizes<select data-set="size">${options(lists.sizes.map((s, i) => [i, `${s} EMT`]))}</select></label>
@@ -110,10 +110,13 @@ function showSettings() {
   };
   box.querySelectorAll('[data-set]').forEach((s) => {
     const k = s.dataset.set;
-    s.value = String(settings[k]);
+    s.value = k === 'grip' ? (!settings.motion ? 'finger' : settings.hands === undefined ? 'auto' : settings.hands ? 'hands' : 'thumb') : String(settings[k]);
     s.onchange = () => {
       const v = s.value;
-      settings[k] = k === 'motion' ? v === 'true' : ['size', 'brand', 'gain'].includes(k) ? Number(v) : v;
+      if (k === 'grip') {
+        settings.motion = v !== 'finger';
+        if (v === 'auto') delete settings.hands; else if (v !== 'finger') settings.hands = v === 'hands';
+      } else settings[k] = ['size', 'brand', 'gain'].includes(k) ? Number(v) : v;
       save();
       if (k === 'quality') location.reload();
       if (k === 'size' || k === 'brand') { photo = null; note(); }
@@ -201,7 +204,7 @@ async function startJob(next, where) {
       camera = await ask('See the marks on your pipe', `The page needs the camera to show your pipe${still ? ', and motion so the marks stay on it as you move' : ''}. Your phone will ask next: choose <b>Allow</b>. The picture stays on the phone.`, 'Open the camera', 'Just list the marks', () => stage.motion.start());
       if (camera && still && !stage.motion.blocked()) { settings.agreed = true; save(); }
     } else await stage.motion.start();
-  } else if (settings.motion) await useMotion('Your phone is the bender handle', 'Hold your thumb on the pipe and tip the phone toward you: the pipe bends with it.');
+  } else if (settings.motion) await useMotion('Your phone is the bender handle', (settings.hands ?? next.free) ? 'Hold the phone like the handle and tip it toward you: the pipe bends with it.' : 'Hold your thumb on the pipe and tip the phone toward you: the pipe bends with it.');
   job = next;
   const wait = setTimeout(() => { el('#wait').hidden = false; }, 150);
   try {
