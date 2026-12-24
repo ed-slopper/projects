@@ -18,6 +18,8 @@ const wayName = (v, t, hands) => (v === 'eye' && hands ? 'Twist phone' : t);
 const STEP = 15, SPIN = 60, TAP = 0.25;
 /** How near the pipe a finger has to come down to mark it, pixels. */
 const REACH = 44;
+/** A swipe turns the bender round the pipe: degrees a pixel, and how far a finger may wander before it is a swipe. */
+const SWIPE = 0.6, WANDER = 8;
 /** The buttons that turn the pipe. */
 const TURN = '<div class="row turn"><button id="rollleft">⟲ Left</button><button data-do="reverse">Reverse</button><button id="rollright">Right ⟳</button></div>';
 const signed = (d) => ((d + 540) % 360 + 360) % 360 - 180;
@@ -155,21 +157,36 @@ export class FreeBend extends Lesson {
   down(e) {
     const only = !this.touches.size || e.isPrimary, spot = this.doing === 'choose' && only && e.button !== 2 ? this.under(e.clientX, e.clientY) : null;
     super.down(e);
+    this.swipe = this.doing === 'set' && this.touches.size === 1 && !this.looking ? 0 : null;
     this.sliding = !!spot && spot.far < REACH;
     if (this.sliding) this.finger(spot.at);
   }
 
   move(e) {
     const t = this.touches.get(e.pointerId);
+    if (t && this.doing === 'set' && this.touches.size === 1 && !this.looking) {
+      // The bender stays on its mark: up and down turns it.
+      const up = t.y - e.clientY, was = this.swipe ?? 0;
+      t.x = e.clientX;
+      t.y = e.clientY;
+      this.swipe = was + up;
+      if (this.swiping || Math.abs(this.swipe) > WANDER) { this.swiping = true; this.swingBy(up * SWIPE); }
+      return;
+    }
     if (!this.sliding || !t) { super.move(e); return; }
     t.x = e.clientX;
     t.y = e.clientY;
     this.finger(this.under(t.x, t.y).at);
   }
 
-  up(e) { this.sliding = false; super.up(e); }
+  up(e) { this.sliding = false; this.endSwipe(); super.up(e); }
 
-  letAllGo() { this.sliding = false; super.letAllGo(); }
+  letAllGo() { this.sliding = false; this.endSwipe(); super.letAllGo(); }
+
+  endSwipe() {
+    if (this.swiping && this.doing === 'set') this.settleSwing();
+    this.swiping = false;
+  }
 
   faceSigns() {
     super.faceSigns();
@@ -246,7 +263,7 @@ export class FreeBend extends Lesson {
       this.spin.t += dt;
       if (this.spin.t >= TAP) this.roll += this.spin.way * SPIN * dt;
       this.lay();
-      if (this.doing === 'set') this.bender.visible = true;
+      if (this.doing === 'set') this.placeBender();
     }
     super.frame(dt);
   }
@@ -254,6 +271,7 @@ export class FreeBend extends Lesson {
   busy() { return !!this.spin || super.busy(); }
 
   key(name, down, again) {
+    if (this.doing === 'set' && /^Arrow(Up|Down)$/.test(name)) { if (down) this.swingBy(name === 'ArrowUp' ? 5 : -5); return true; }
     if (this.doing !== 'choose' || !/^Arrow(Left|Right)$/.test(name)) return super.key(name, down, again);
     // Before there is a mark the arrows roll the pipe; then they move the mark, faster while held.
     if (this.spot !== null && !this.spin) { if (down) this.moveMark((name === 'ArrowLeft' ? -1 : 1) * (again ? 0.5 : 1 / 16)); return true; }
@@ -284,7 +302,8 @@ export class FreeBend extends Lesson {
   setIt() {
     this.doing = 'set';
     const at = this.marks.at(-1);
-    this.why('The hook points at the end that comes up. Reverse to bend the other end, Left and Right to roll the pipe. Arrow for a stub, star for the back of a 90, notch for the middle of a saddle.');
+    this.why('The hook points at the end that comes up. Swipe up or down to turn the bender round the pipe. Reverse to bend the other end, Left and Right to roll the pipe. Arrow for a stub, star for the back of a 90, notch for the middle of a saddle.');
+    this.swing = this.swiped = 0;
     this.setBender({ at, mark: 'arrow', hook: this.end });
     this.onMark = at;
     // It is on the mark already, and a drag moves it: here the pipe is what needs turning.
@@ -293,6 +312,60 @@ export class FreeBend extends Lesson {
     this.turners();
     this.slideTo(at);
     this.offerBack();
+  }
+
+  // ---- Turning the bender round the pipe
+
+  /** Which way the pipe will lie once the bender stands up straight again. */
+  swungRoll() { return this.roll + (this.seat.hook === 'A' ? 1 : -1) * (this.swing ?? 0); }
+
+  placeBender() {
+    super.placeBender();
+    if (this.doing !== 'set') return;
+    const a = (this.swing * Math.PI) / 180, { od, handle } = this.tool;
+    this.view = this.swing ? 'swing' : 'set';
+    if (this.swing) {
+      // Held up off the floor as far as the handle needs.
+      this.lift = Math.max(this.lift, od / 2 + 2 * Math.abs(Math.sin(a)) + handle * Math.max(0, -Math.cos(a)));
+      this.seatPipe(this.focus, this.seat.hook, this.roll, 0, false);
+      const middle = new THREE.Vector3(0, this.lift * IN, 0), round = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), a);
+      this.bender.position.sub(middle).applyQuaternion(round).add(middle);
+      this.bender.quaternion.premultiply(round);
+      this.flag.position.y = (this.lift - od / 2 + 0.03) * IN;
+    }
+    if (!this.swiped) this.say(`The ${this.seat.mark} is on your mark. Swipe up or down to turn the bender, or step on it.`);
+    else if (!this.bends.length) this.say(`Bender turned ${Math.round(Math.abs(signed(this.swing)))}°. Step on it.`);
+    else {
+      const by = Math.round(Math.abs(signed(this.swungRoll() - (this.lastRoll ?? 0))));
+      this.say(by === 0 ? 'Bends the same way as your last bend.' : by === 180 ? 'Bends the opposite way to your last bend.' : `Turned ${by}° from your last bend.`);
+    }
+  }
+
+  /** Turns the bender by some degrees: up the screen is away from you. */
+  swingBy(by) {
+    const before = this.swing;
+    this.swiped = true;
+    this.swing += by;
+    if (Math.floor(this.swing / 15) !== Math.floor(before / 15)) { sound.tick(); motion.buzz(8); }
+    this.placeBender();
+  }
+
+  /** Let go: on the degree, or true with the last bend if it is near a quarter turn. */
+  settleSwing() {
+    const last = this.lastRoll ?? 0, way = this.seat.hook === 'A' ? 1 : -1, to = this.swungRoll() - last, quarter = Math.round(to / 90) * 90;
+    this.swing = signed(way * (last + (Math.abs(to - quarter) <= 4 ? quarter : Math.round(to)) - this.roll));
+    this.placeBender();
+  }
+
+  seatIt() {
+    if (this.swiped) {
+      // It stands up straight to be stepped on, and the pipe comes round with it.
+      this.roll = this.plan.roll = this.swungRoll();
+      this.byEye = false;
+      this.swing = 0;
+      this.lay();
+    }
+    super.seatIt();
   }
 
   offerBack() {
