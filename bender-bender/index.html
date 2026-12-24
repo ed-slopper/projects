@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14161a">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bender">
+<title>Bender Bender: learn to bend pipe</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="assets/hero.webp" as="image" fetchpriority="high">
+<link rel="modulepreload" href="js/main.js">
+<link rel="modulepreload" href="js/core.js">
+<link rel="modulepreload" href="js/ui.js">
+<link rel="modulepreload" href="js/jobs.js">
+<link rel="preload" href="core.wasm" as="fetch" crossorigin>
+</head>
+<body data-screen="home">
+<video id="video" playsinline muted></video>
+<canvas id="view" hidden></canvas>
+
+<main id="home" class="screen">
+  <button id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Zm9 5.3v-3l-2.6-.5a6.8 6.8 0 0 0-.7-1.7l1.5-2.2-2.1-2.1-2.2 1.5a6.8 6.8 0 0 0-1.7-.7L12.7 2h-3l-.5 2.8a6.8 6.8 0 0 0-1.7.7L5.3 4 3.2 6.1l1.5 2.2A6.8 6.8 0 0 0 4 10l-2.6.5v3L4 14c.2.6.4 1.2.7 1.7l-1.5 2.2L5.3 20l2.2-1.5c.5.3 1.1.5 1.7.7l.5 2.8h3l.5-2.8c.6-.2 1.2-.4 1.7-.7l2.2 1.5 2.1-2.1-1.5-2.2c.3-.5.5-1.1.7-1.7l2.6-.5Z"/></svg></button>
+  <div id="hero"><h1>Bender Bender</h1><p>Bend pipe with your phone as the handle.</p></div>
+  <button id="play" class="go" disabled><b>Loading the shop…</b><span>Only the first time</span></button>
+  <div id="ways">
+    <button data-go="levels"><b>All jobs</b><span id="count">&nbsp;</span></button>
+    <button data-go="photoscreen"><b>Plan from a picture</b><span>Tap where the pipe goes</span></button>
+    <button data-go="mypipe"><b>Marks on my pipe</b><span>Through the camera</span></button>
+    <button data-go="gauge"><b>Angle gauge</b><span>Phone on the pipe</span></button>
+  </div>
+</main>
+
+<main id="levels" class="screen" hidden>
+  <header><button class="back" data-go="home">Back</button><h2>Pick a job</h2></header>
+  <div id="cards" class="cards"></div>
+  <h2>Any bend, your own sizes</h2>
+  <div class="cards" data-bends="shop"></div>
+</main>
+
+<main id="mypipe" class="screen" hidden>
+  <header><button class="back" data-go="home">Back</button><h2>Which bend?</h2></header>
+  <p class="lead">Lay your real pipe on the floor. The camera shows it with the marks drawn where they go.</p>
+  <div class="cards" data-bends="camera"></div>
+</main>
+<dialog id="inputs"></dialog>
+<dialog id="ask"></dialog>
+
+<section id="shop" class="screen over" hidden>
+  <header class="steps"><button class="back" data-go="back" aria-label="Leave">✕</button>
+    <div><p id="steptext" role="status"></p><div id="dots"></div></div>
+    <button id="whybutton" aria-label="Why?" aria-expanded="false">?</button></header>
+  <div id="why" hidden></div>
+  <div id="grip" hidden>Holding</div>
+  <div id="coach" hidden></div>
+  <div id="work"></div>
+</section>
+
+<section id="camera" class="screen over" hidden>
+  <header><button class="back" data-go="back" aria-label="Back">✕</button><p id="stage" role="status"></p></header>
+  <div id="camerapanel" class="panel"></div>
+</section>
+
+<main id="photoscreen" class="screen" hidden>
+  <header><button class="back" data-go="home">Back</button><h2>Plan from a picture</h2></header>
+  <canvas id="photo" hidden></canvas>
+  <div id="photopanel"></div>
+</main>
+
+<main id="gauge" class="screen" hidden>
+  <header><button class="back" data-go="home">Back</button><h2>Angle gauge</h2></header>
+  <div id="gaugepanel"></div>
+</main>
+<div id="wait" hidden><i></i><p>Opening the shop…</p></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
